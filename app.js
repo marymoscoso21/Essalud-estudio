@@ -6,6 +6,8 @@
   const plain = h => String(h).replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
   const norm = s => plain(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   const L5 = 'ABCDE';
+  // Íconos dibujados (definidos una vez en index.html)
+  const ic = (n, c = '') => `<svg class="i${c ? ' ' + c : ''}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
   // ¿Abierta dentro de Claude (sincroniza con la cuenta) o como app independiente instalada?
   const EN_CLAUDE = () => !!(window.claude && typeof window.claude.use === 'function');
   const INSTALADA = () => !!((window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true);
@@ -243,6 +245,7 @@
     return Promise.all([worker(), worker(), worker(), worker()]).then(() => {
       ALL_READY = true;
       const v = (location.hash || '#inicio').slice(1).split('-')[0] || 'inicio';
+      if (esperaSesion && (location.hash || '') === '#sesion') { esperaSesion = false; route(); return; }
       if (!ocupado() && ['inicio', 'repaso', 'teoria', 'progreso', 'marcadores', 'buscar', 'simulacro'].includes(v)) route(true);
       else updateBadges();
     });
@@ -338,7 +341,7 @@
   const onLeave = f => leave.push(f);
   function ring(pct, label, size = 54) {
     const r = size / 2 - 5, c = 2 * Math.PI * r, p = Math.max(0, Math.min(1, pct));
-    return `<svg class="ring" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="#E3E8F2" stroke-width="5"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="#3D5A9E" stroke-width="5" stroke-linecap="round" stroke-dasharray="${(c * p).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${size / 2} ${size / 2})"/><text x="50%" y="54%" text-anchor="middle" dominant-baseline="middle">${label}</text></svg>`;
+    return `<svg class="ring" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true"><circle class="tr" cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke-width="5"/><circle class="pr" cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke-width="5" stroke-linecap="round" stroke-dasharray="${(c * p).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${size / 2} ${size / 2})"/><text x="50%" y="54%" text-anchor="middle" dominant-baseline="middle">${label}</text></svg>`;
   }
   function applyTheme() {
     const pref = S.set.theme, vt = document.documentElement.getAttribute('data-theme');
@@ -389,6 +392,7 @@
       if (seg[0] === 'esp' && ESP[seg[1]]) viewEsp(seg[1], seg[2] || 'temas');
       else if (seg[0] === 'tema' && ESP[seg[1]] && ESP[seg[1]].temas[+seg[2] - 1]) viewTema(seg[1], +seg[2], seg[3] || 'teoria');
       else if (seg[0] === 'repaso') viewRepaso();
+      else if (seg[0] === 'sesion') viewSesion();
       else if (seg[0] === 'teoria') viewTeoria();
       else if (seg[0] === 'cronograma') viewCrono();
       else if (seg[0] === 'simulacro') viewSim();
@@ -404,46 +408,107 @@
   }
 
   // ---------- INICIO ----------
-  function faseCard(f) {
-    const t = today(), now = f.ini <= t && t <= f.fin;
+  function faseProg(f) {
     let pct = 0, sub = '';
     if (f.n === 0) { const n = S.sims.length; pct = n ? 1 : 0; sub = n ? 'Diagnóstico registrado' : 'Registra tu simulacro diagnóstico'; }
     else if (f.n === 1) { const k = temasEstudiados(), T = totalTemas(); pct = k / T; sub = `${Math.round(pct * 100)}% · ${k} de ${T} temas`; }
     else if (f.n === 2) { const qs = allQ(), st = qStats(qs); pct = qs.length ? st.done / qs.length : 0; sub = `${st.done} de ${qs.length} casos resueltos`; }
     else if (f.n === 3) { const n = S.sims.filter(s => s.d >= f.ini).length; pct = n / 10; sub = `${n} de 10 simulacros`; }
     else { const cs = allC(), d = deck(cs); pct = cs.length ? d.apr / cs.length : 0; sub = `${d.apr} de ${cs.length} flashcards dominadas`; }
+    return { pct, sub };
+  }
+  function faseCard(f) {
+    const t = today(), now = f.ini <= t && t <= f.fin, { pct, sub } = faseProg(f);
     return `<div class="fase${now ? ' now' : ''}">${now ? '<span class="badge">ESTÁS AQUÍ</span>' : ''}<div class="ft">${ring(pct, f.r)}<div><div class="fn">${esc(f.nombre)}</div><div class="fd">${fmtC(f.ini)} – ${fmtC(f.fin)}</div></div></div><div class="fx desc">${esc(f.txt)}</div><div class="fx" style="color:#14284B;font-weight:600">${esc(sub)}</div></div>`;
+  }
+  function rutaItem(f) {
+    const t = today(), now = f.ini <= t && t <= f.fin, past = f.fin < t, { pct, sub } = faseProg(f);
+    return `<div class="rp${now ? ' now' : ''}${past ? ' past' : ''}"><div class="rh">${ring(pct, f.r, 46)}</div><div class="rn">${esc(f.nombre)}${now ? '<span class="nowb">ESTÁS AQUÍ</span>' : ''}</div><div class="rd">${fmtC(f.ini)} – ${fmtC(f.fin)}</div><div class="rs">${esc(f.txt)}</div><div class="rs" style="color:var(--text);font-weight:600">${esc(sub)}</div></div>`;
   }
   function espCard(e) {
     const b = espBlock(e.id), k = temasEstudiados(e.id), T = e.temas.length, a = AREA[e.area];
     return `<a class="card espc" href="#esp-${e.id}" style="${areaVar(e.area)}"><div class="row" style="flex-wrap:nowrap"><span class="et" style="flex:1">${esc(e.nombre)}</span>${e.listo ? '<span class="tag ok">★ Completo</span>' : '<span class="tag">Temario</span>'}</div><div class="em">${esc(a.n)} · ${T} temas · ≈${e.preg} preg./100</div><div class="em">${b ? fmtC(b.ini) + ' – ' + fmtC(b.fin) + ' · ' + e.dias + ' días' : ''}</div><div class="bar"><i style="width:${(k * 100 / T).toFixed(0)}%;background:var(--a-${e.area})"></i></div><div class="em">${k}/${T} temas estudiados</div></a>`;
   }
+  const saludo = () => { const h = new Date().getHours(); return h < 12 ? 'Buenos días' : h < 19 ? 'Buenas tardes' : 'Buenas noches'; };
+  // Qué toca hoy: tarjetas vencidas + nuevas, 10 casos de la especialidad del cronograma y hasta 10 falladas
+  function planHoy() {
+    const t = today(), blk = blockOf(t), dk = deck(allC());
+    let espId = blk && blk.tipo === 'esp' ? blk.id : (S.last && ESP[S.last.id] ? S.last.id : CAT.esp[0].id);
+    if (!ESP[espId].listo) espId = (CAT.esp.find(e => e.listo) || CAT.esp[0]).id;
+    const qE = allQ([espId]);
+    const casos = shuffle(qE.filter(q => !S.q[q.key])).concat(shuffle(qE.filter(q => S.q[q.key]))).slice(0, 10);
+    const ya = new Set(casos.map(q => q.key));
+    const fallAll = allQ().filter(q => S.q[q.key] && !S.q[q.key].last && !ya.has(q.key));
+    return { espId, fc: dk.toca + Math.min(dk.nueva, cupoNuevas()), casos, fall: shuffle(fallAll).slice(0, 10), nFall: fallAll.length, temas: temasDue().length };
+  }
   function viewInicio() {
     setNav('inicio'); crumb('<b>Inicio</b>');
-    const t = today(), fecha = new Date().toLocaleDateString('es-PE', { weekday: 'long', day: 'numeric', month: 'long' });
-    const faltan = diffD(t, S.set.examen), due = dueToday();
-    const qs = allQ(), qst = qStats(qs), cs = allC(), dk = deck(cs);
-    const blk = blockOf(t);
-    let html = `<section class="band"><div class="htop"><div><div class="hk">${esc(fecha)}</div><h1>Tu ruta de estudio</h1><p class="bsub">Preinternado EsSalud · examen estimado el ${fmtD(S.set.examen)} · ${faltan >= 0 ? 'faltan <b>' + faltan + '</b> días' : 'examen rendido'}</p></div>
-      <div class="row"><a class="btn white" href="#repaso">↻ Repaso de hoy${due ? ' (' + due + ')' : ''}</a><a class="btn ghostw" href="#teoria">Teoría</a><a class="btn ghostw" href="#simulacro">Simulacro</a></div></div>
-      <div class="fases">${FASES.map(faseCard).join('')}</div></section>`;
-    // hoy toca
+    const t = today(), f0 = new Date().toLocaleDateString('es-PE', { weekday: 'long', day: 'numeric', month: 'long' }), fecha = f0.charAt(0).toUpperCase() + f0.slice(1);
+    const faltan = diffD(t, S.set.examen), P = planHoy(), n = x => ALL_READY ? x : '…';
+    const qs = allQ(), qst = qStats(qs), cs = allC(), dk = deck(cs), blk = blockOf(t), eN = ESP[P.espId].nombre;
+    let html = `<section class="band hero"><div class="htop"><div><div class="hk">${esc(fecha)}</div><h1>${saludo()}</h1><p class="bsub">Preinternado EsSalud · ${faltan >= 0 ? 'faltan <b>' + faltan + '</b> días para el examen (' + fmtD(S.set.examen) + ')' : 'examen rendido'}</p></div></div>
+      <div class="hoyp"><div><div class="hl">HOY</div><div class="tiles">
+        <a class="tile" href="#repaso">${ic('cards')}<b>${n(P.fc)}</b><span>tarjetas por repasar</span></a>
+        <a class="tile" href="#esp-${P.espId}-casos">${ic('clip')}<b>${n(P.casos.length)}</b><span>casos de ${esc(eN)}</span></a>
+        <a class="tile" href="#repaso">${ic('alert')}<b>${n(P.nFall)}</b><span>${P.nFall === 1 ? 'pregunta fallada' : 'preguntas falladas'}</span></a>
+        <a class="tile" href="#repaso">${ic('repeat')}<b>${P.temas}</b><span>${P.temas === 1 ? 'tema por repasar' : 'temas por repasar'}</span></a></div></div>
+        <div class="go-w"><a class="btn go" href="#sesion">${ic('play')}Empezar sesión de hoy</a><a class="lnk" href="#simulacro">o haz un simulacro con reloj</a></div></div></section>`;
     let hoy;
-    if (blk && blk.tipo === 'esp') { const e = ESP[blk.id]; hoy = `<a class="card hoy" href="#esp-${e.id}" style="margin-top:16px"><div class="big">▤</div><div style="flex:1"><div class="faint" style="font-size:13px;font-weight:650">Hoy toca · día ${diffD(blk.ini, t) + 1} de ${diffD(blk.ini, blk.fin) + 1}</div><div style="font-size:19px;font-weight:750;color:var(--navy)">${esc(e.nombre)}</div><div class="muted" style="font-size:13.5px">${temasEstudiados(e.id)} de ${e.temas.length} temas estudiados · hasta el ${fmtC(blk.fin)}${e.listo ? ' · teoría, casos y flashcards listos' : ' · temario con lo que más preguntan'}</div></div><span class="btn sm primary">Abrir</span></a>`; }
-    else if (blk) hoy = `<div class="card hoy" style="margin-top:16px"><div class="big">◷</div><div style="flex:1"><div class="faint" style="font-size:13px;font-weight:650">Esta semana</div><div style="font-size:17px;font-weight:750;color:var(--navy)">${esc(blk.nombre)}</div><div class="muted" style="font-size:13.5px">${fmtC(blk.ini)} – ${fmtC(blk.fin)}</div></div><a class="btn sm" href="#cronograma">Cronograma</a></div>`;
-    else hoy = `<div class="card hoy" style="margin-top:16px"><div class="big">◎</div><div style="flex:1"><div class="faint" style="font-size:13px;font-weight:650">Fase 0 · Diagnóstico</div><div style="font-size:17px;font-weight:750;color:var(--navy)">Haz tu simulacro diagnóstico y empieza con Cardiología el ${fmtD(S.set.f1)}</div><div class="muted" style="font-size:13.5px">Registra el resultado en Simulacro → «Registrar simulacro externo». Las 35 especialidades ya tienen teoría, casos y flashcards completos: puedes adelantar cualquiera.</div></div><a class="btn sm primary" href="#esp-cardio">Cardiología</a></div>`;
-    html += hoy;
-    html += `<div class="grid g4 keep" style="margin-top:14px">
-      <div class="card pad stat"><div class="l">Temas estudiados</div><div class="v">${temasEstudiados()}<span class="faint" style="font-size:15px"> / ${totalTemas()}</span></div><div class="bar"><i style="width:${(temasEstudiados() * 100 / totalTemas()).toFixed(1)}%"></i></div></div>
-      <div class="card pad stat"><div class="l">Flashcards para hoy</div><div class="v">${dk.toca}<span class="faint" style="font-size:15px"> + ${Math.min(dk.nueva, cupoNuevas())} nuevas</span></div><div class="bar"><i style="width:${cs.length ? (dk.apr * 100 / cs.length).toFixed(0) : 0}%"></i></div></div>
-      <div class="card pad stat"><div class="l">Casos resueltos</div><div class="v">${qst.done}<span class="faint" style="font-size:15px"> / ${qs.length}</span></div><div class="bar"><i style="width:${qs.length ? (qst.done * 100 / qs.length).toFixed(0) : 0}%"></i></div></div>
-      <div class="card pad stat"><div class="l">Acierto · racha</div><div class="v">${qst.done ? qst.pct + '%' : '—'}<span class="faint" style="font-size:15px"> · ${streak()} ${streak() === 1 ? 'día' : 'días'}</span></div><div class="bar"><i style="width:${qst.pct}%"></i></div></div></div>`;
+    if (blk && blk.tipo === 'esp') { const e = ESP[blk.id]; hoy = `<a class="card hoy" href="#esp-${e.id}"><div class="big">${ic('book', 'lg')}</div><div style="flex:1"><div class="faint" style="font-size:13px;font-weight:650">Hoy toca · día ${diffD(blk.ini, t) + 1} de ${diffD(blk.ini, blk.fin) + 1}</div><div style="font-size:18px;font-weight:750;color:var(--navy)">${esc(e.nombre)}</div><div class="muted" style="font-size:13.5px">${temasEstudiados(e.id)} de ${e.temas.length} temas estudiados · hasta el ${fmtC(blk.fin)}</div></div><span class="btn sm primary">Abrir</span></a>`; }
+    else if (blk) hoy = `<div class="card hoy"><div class="big">${ic('cal', 'lg')}</div><div style="flex:1"><div class="faint" style="font-size:13px;font-weight:650">Esta semana</div><div style="font-size:17px;font-weight:750;color:var(--navy)">${esc(blk.nombre)}</div><div class="muted" style="font-size:13.5px">${fmtC(blk.ini)} – ${fmtC(blk.fin)}</div></div><a class="btn sm" href="#cronograma">Cronograma</a></div>`;
+    else hoy = `<div class="card hoy"><div class="big">${ic('target', 'lg')}</div><div style="flex:1"><div class="faint" style="font-size:13px;font-weight:650">Fase 0 · Diagnóstico</div><div style="font-size:17px;font-weight:750;color:var(--navy)">Haz tu simulacro diagnóstico; Cardiología empieza el ${fmtD(S.set.f1)}</div><div class="muted" style="font-size:13.5px">Hazlo en Simulacro o registra uno externo. Las 35 especialidades ya están completas: puedes adelantar cualquiera.</div></div><a class="btn sm primary" href="#simulacro">Simulacro</a></div>`;
+    let cont = '';
     if (S.last && ESP[S.last.id] && ESP[S.last.id].temas[S.last.n - 1]) {
       const e = ESP[S.last.id], tt = e.temas[S.last.n - 1];
-      html += `<a class="card hoy" href="#tema-${e.id}-${S.last.n}" style="margin-top:12px"><div class="big" style="font-size:20px">▶</div><div style="flex:1"><div class="faint" style="font-size:13px;font-weight:650">Continuar</div><div style="font-weight:700">${esc(e.nombre)} · ${S.last.n}. ${esc(tt.t)}</div></div><span class="btn sm">Abrir</span></a>`;
+      cont = `<a class="card hoy" href="#tema-${e.id}-${S.last.n}"><div class="big">${ic('play', 'lg')}</div><div style="flex:1"><div class="faint" style="font-size:13px;font-weight:650">Continuar donde te quedaste</div><div style="font-weight:700;color:var(--navy)">${S.last.n}. ${esc(tt.t)}</div><div class="muted" style="font-size:13.5px">${esc(e.nombre)}</div></div><span class="btn sm">Abrir</span></a>`;
     }
+    html += cont ? `<div class="duo">${hoy}${cont}</div>` : `<div style="margin-top:14px">${hoy}</div>`;
+    html += `<section class="card pad" style="margin-top:14px"><div class="row"><h2 style="margin:0;font-size:19px">Tu ruta al examen</h2><span class="spacer"></span><a class="btn sm ghost" href="#cronograma">${ic('cal', 'sm')} Cronograma</a></div><div class="ruta">${FASES.map(rutaItem).join('')}</div></section>`;
+    html += `<div class="grid g4 keep" style="margin-top:14px">
+      <div class="card pad stat"><div class="l">Temas estudiados</div><div class="v">${temasEstudiados()}<span class="faint" style="font-size:15px"> / ${totalTemas()}</span></div><div class="bar"><i style="width:${(temasEstudiados() * 100 / totalTemas()).toFixed(1)}%"></i></div></div>
+      <div class="card pad stat"><div class="l">Flashcards dominadas</div><div class="v">${dk.apr}<span class="faint" style="font-size:15px"> / ${cs.length}</span></div><div class="bar"><i style="width:${cs.length ? (dk.apr * 100 / cs.length).toFixed(0) : 0}%"></i></div></div>
+      <div class="card pad stat"><div class="l">Casos resueltos</div><div class="v">${qst.done}<span class="faint" style="font-size:15px"> / ${qs.length}</span></div><div class="bar"><i style="width:${qs.length ? (qst.done * 100 / qs.length).toFixed(0) : 0}%"></i></div></div>
+      <div class="card pad stat"><div class="l">Acierto · racha</div><div class="v">${qst.done ? qst.pct + '%' : '—'}<span class="faint" style="font-size:15px"> · ${streak()} ${streak() === 1 ? 'día' : 'días'}</span></div><div class="bar"><i style="width:${qst.pct}%"></i></div></div></div>`;
     html += `<h2 class="sec">Especialidades</h2>` + CAT.areas.map(a => `<h3 style="font-size:14px;color:var(--a-${a.id});margin:18px 0 8px">${esc(a.n)}</h3><div class="grid g3">${CAT.esp.filter(e => e.area === a.id).map(espCard).join('')}</div>`).join('');
     $('#view').innerHTML = html;
+  }
+
+  // ---------- SESIÓN GUIADA DE HOY ----------
+  let esperaSesion = false;
+  function viewSesion() {
+    setNav('inicio'); crumb('<a href="#inicio">Inicio</a> › <b>Sesión de hoy</b>');
+    const v = $('#view');
+    if (!ALL_READY) { esperaSesion = true; v.innerHTML = '<div class="card empty">Preparando tu sesión de hoy…</div>'; return; }
+    esperaSesion = false;
+    const P = planHoy(), eN = ESP[P.espId].nombre, t0 = Date.now(), pasos = [];
+    if (P.fc) pasos.push({ k: 'fc', t: 'Tarjetas', n: P.fc });
+    if (P.casos.length) pasos.push({ k: 'casos', t: 'Casos de ' + eN, n: P.casos.length });
+    if (P.fall.length) pasos.push({ k: 'fall', t: 'Falladas', n: P.fall.length });
+    v.innerHTML = `<h1 style="margin:0 0 4px">Sesión de hoy</h1><p class="muted" style="margin:0 0 12px">Primero lo que toca repasar, luego casos nuevos y al final tus errores. Puedes saltar cualquier paso.</p><div class="steps" id="steps"></div><div id="sHost"></div>`;
+    let i = 0, stop = null;
+    const paintSteps = () => { $('#steps').innerHTML = pasos.map((p, j) => `<div class="step${j < i ? ' ok' : j === i ? ' on' : ''}"><span class="sn">${j < i ? ic('check') : j + 1}</span>${esc(p.t)} · ${p.n}</div>`).join(''); };
+    const next = () => { if (stop) { stop(); stop = null; } i++; go(); window.scrollTo(0, 0); };
+    function go() {
+      if (!$('#sHost')) return;
+      paintSteps();
+      const h = $('#sHost');
+      if (i >= pasos.length) { fin(h); return; }
+      const p = pasos[i], sig = pasos[i + 1];
+      h.innerHTML = `<div class="row" style="margin-bottom:10px"><b style="color:var(--navy)">Paso ${i + 1} de ${pasos.length}: ${esc(p.t)}</b><span class="spacer"></span><button class="btn sm ghost" id="skipP">Saltar este paso ${ic('right', 'sm')}</button></div><div id="pHost"></div>`;
+      $('#skipP').onclick = next;
+      const ph = $('#pHost'), contLabel = sig ? 'Seguir con ' + sig.t.charAt(0).toLowerCase() + sig.t.slice(1) : 'Terminar la sesión';
+      const setStop = f => { stop = f; };
+      if (p.k === 'fc') runCards(ph, allC(), 'Tarjetas de hoy', false, { onDone: next, setStop });
+      else runQuiz(ph, p.k === 'casos' ? P.casos : P.fall, { cont: next, contLabel, setStop });
+    }
+    function fin(h) {
+      const qd = Object.values(S.q).filter(s => s && s.u >= t0), fd = Object.values(S.fc).filter(s => s && s.u >= t0);
+      const ok = qd.filter(s => s.last).length, td = temasDue().length;
+      h.innerHTML = `<div class="card done-c">${ic('check', 'lg')}<h2 style="margin:12px 0 4px">${pasos.length ? '¡Sesión de hoy completa!' : 'No tienes nada pendiente hoy'}</h2><div class="muted">${pasos.length ? `${fd.length} tarjetas repasadas · ${qd.length} casos resueltos${qd.length ? ' · ' + Math.round(ok * 100 / qd.length) + '% de acierto' : ''}` : 'Puedes adelantar teoría o hacer un simulacro.'}</div>
+        <div class="row" style="justify-content:center;margin-top:18px">${td ? `<a class="btn" href="#repaso">${ic('repeat', 'sm')} Repasar ${td} ${td === 1 ? 'tema' : 'temas'}</a>` : ''}<a class="btn" href="#esp-${P.espId}">${ic('book', 'sm')} Teoría de ${esc(eN)}</a><a class="btn primary" href="#inicio">Volver al inicio</a></div></div>`;
+      updateBadges();
+    }
+    go();
   }
   function viewTeoria() {
     setNav('teoria'); crumb('<b>Teoría por especialidad</b>');
@@ -555,51 +620,67 @@
     touch('q', 'misc');
   }
   const temaLabel = q => ESP[q.id].nombre + ' · ' + q.n + '. ' + ESP[q.id].temas[q.n - 1].t;
+  // Alternativa con botón para tacharla (como en los bancos de preguntas)
+  const optW = (k, html, extra = '') => `<div class="optw" data-w="${k}"><button class="opt${extra}" data-k="${k}"><span class="L">${L5[k]}</span><span class="ot">${html}</span></button><button class="tch" data-stk="${k}" title="Tachar esta opción" aria-label="Tachar la opción ${L5[k]}">${ic('strike')}</button></div>`;
+  const pl = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+  const OM = (j, ck, mine) => j === ck ? '<span class="om">Correcta</span>' : j === mine ? '<span class="om">Tu respuesta</span>' : '';
   function runQuiz(host, items, opts = {}) {
-    if (!items.length) { host.innerHTML = '<div class="card empty">No hay preguntas en esta selección.</div>'; return; }
-    let i = 0, ok = 0, answered = false, perm = [];
+    if (!items.length) { host.innerHTML = '<div class="card empty">No hay preguntas en esta selección.</div>'; return null; }
+    let i = 0, ok = 0, answered = false, perm = [], fin = false;
     const fails = [], tok = claimKeys(host);
     SESION.add(tok); onLeave(() => SESION.delete(tok));
     const key = ev => {
-      if (KEYS !== tok || /INPUT|TEXTAREA/.test(ev.target.tagName)) return;
+      if (fin || KEYS !== tok || /INPUT|TEXTAREA/.test(ev.target.tagName) || $('.modal')) return;
       const k = ev.key.toUpperCase();
-      if (!answered) { let idx = L5.indexOf(k); if (idx < 0 && /^[1-5]$/.test(k)) idx = +k - 1; if (idx >= 0) { ev.preventDefault(); answer(idx); } }
-      else if (ev.key === 'Enter') { ev.preventDefault(); nextQ(); }
+      if (!answered) {
+        let idx = L5.indexOf(k); if (idx < 0 && /^[1-5]$/.test(k)) idx = +k - 1;
+        if (idx >= 0) { ev.preventDefault(); if (ev.shiftKey) tachar(idx); else answer(idx); }
+      } else if (ev.key === 'Enter') { ev.preventDefault(); nextQ(); }
     };
     document.addEventListener('keydown', key); onLeave(() => document.removeEventListener('keydown', key));
+    const stop = () => { fin = true; SESION.delete(tok); document.removeEventListener('keydown', key); };
+    if (opts.setStop) opts.setStop(stop);
     function show() {
       const q = items[i]; perm = shuffle([0, 1, 2, 3, 4]); answered = false;
-      host.innerHTML = `<div class="card pad"><div class="qhead"><b style="color:var(--navy)">Pregunta ${i + 1} de ${items.length}</b><span>${esc(temaLabel(q))}</span><span class="spacer"></span><button class="btn sm ghost" data-fav>${favOn(S.fav.q[q.key]) ? '★ Guardada' : '☆ Guardar'}</button></div>
-        <div class="qcase">${q.c}</div><div class="opts">${perm.map((p, k) => `<button class="opt" data-k="${k}"><span class="L">${L5[k]}</span><span>${q.o[p]}</span></button>`).join('')}</div>
-        <div class="exp" hidden></div><div class="row qnav" hidden><a class="btn sm ghost" href="#tema-${q.id}-${q.n}">Ver teoría del tema</a><span class="spacer"></span><button class="btn primary" data-next>${i + 1 < items.length ? 'Siguiente →' : 'Ver resultado'}</button></div></div>`;
+      host.innerHTML = `<div class="card pad"><div class="qprog"><i style="width:${(i * 100 / items.length).toFixed(1)}%"></i></div><div class="qhead"><b style="color:var(--navy);font-size:14px">Pregunta ${i + 1} de ${items.length}</b><span>${esc(temaLabel(q))}</span><span class="spacer"></span><button class="btn sm ghost" data-fav>${favOn(S.fav.q[q.key]) ? '★ Guardada' : '☆ Guardar'}</button></div>
+        <div class="qcase">${q.c}</div>${i === 0 ? `<div class="tip">${ic('strike', 'sm')}<span>Toca este ícono, a la derecha de cada opción, para tachar las que descartas<span class="kb"> · teclas A–E para responder y Enter para seguir</span>.</span></div>` : ''}<div class="opts">${perm.map((p, k) => optW(k, q.o[p])).join('')}</div>
+        <div class="exp" hidden></div><div class="row qnav" hidden><a class="btn sm ghost" href="#tema-${q.id}-${q.n}">${ic('book', 'sm')} Ver teoría del tema</a><span class="spacer"></span><button class="btn primary" data-next>${i + 1 < items.length ? 'Siguiente ' + ic('right', 'sm') : 'Ver resultado'}</button></div></div>`;
     }
+    function tachar(k) { if (answered) return; const w = $(`.optw[data-w="${k}"]`, host); if (w) w.classList.toggle('x'); }
     function answer(k) {
-      if (answered) return; answered = true;
+      if (answered || fin) return; answered = true;
       const q = items[i], good = perm[k] === q.r, ck = perm.indexOf(q.r);
       if (good) ok++; else fails.push(q);
       record(q, good);
-      $$('.opt', host).forEach((b, j) => { b.disabled = true; b.classList.add(j === ck ? 'ok' : j === k ? 'bad' : 'dim'); });
-      const ex = $('.exp', host); ex.hidden = false; ex.className = 'exp ' + (good ? 'ok' : 'bad');
-      ex.innerHTML = `<b>${good ? '¡Correcto!' : 'Incorrecto: la respuesta es la ' + L5[ck] + '.'}</b>${q.e}`;
+      $('.opts', host).classList.add('done');
+      $$('.optw', host).forEach(w => w.classList.remove('x'));
+      $$('.opt', host).forEach((b, j) => { b.disabled = true; b.classList.add(j === ck ? 'ok' : j === k ? 'bad' : 'dim'); b.insertAdjacentHTML('beforeend', OM(j, ck, k)); });
+      $('.qprog i', host).style.width = ((i + 1) * 100 / items.length).toFixed(1) + '%';
+      const s = S.q[q.key], ex = $('.exp', host); ex.hidden = false; ex.className = 'exp ' + (good ? 'ok' : 'bad');
+      ex.innerHTML = `<b>${good ? '¡Correcto!' : 'Incorrecto: la respuesta es la ' + L5[ck] + '.'}</b>${q.e}${s && s.n > 1 ? `<div class="faint" style="font-size:12.5px;margin-top:8px">Tu historial con este caso: ${s.ok} de ${s.n} intentos correctos.</div>` : ''}`;
       $('.qnav', host).hidden = false; $('[data-next]', host).focus({ preventScroll: true });
       updateBadges();
     }
-    function nextQ() { i++; if (i < items.length) { show(); host.scrollIntoView({ block: 'start' }); } else end(); }
+    function nextQ() { if (fin) return; i++; if (i < items.length) { show(); host.scrollIntoView({ block: 'start' }); } else end(); }
     function end() {
-      SESION.delete(tok);
+      fin = true; SESION.delete(tok);
       const pct = Math.round(ok * 100 / items.length);
-      host.innerHTML = `<div class="card pad"><div class="row" style="align-items:flex-end"><div><div class="faint" style="font-weight:650">Resultado</div><div class="big">${pct}%</div><div class="muted">${ok} de ${items.length} correctas · equivale a ${(ok * 20 / items.length).toFixed(1)} en escala vigesimal</div></div><span class="spacer"></span>${fails.length ? '<button class="btn" data-rep>Repetir las falladas (' + fails.length + ')</button>' : ''}<button class="btn" data-again>Repetir todo</button>${opts.onEnd ? opts.onEnd() : ''}</div>
-        ${fails.length ? `<h3 style="margin:18px 0 8px;color:var(--navy)">Para tu cuaderno de errores</h3><div class="tl">${fails.map(q => `<div class="ti" style="grid-template-columns:minmax(0,1fr)"><div><div class="tk" style="margin:0 0 4px">${esc(temaLabel(q))}</div><div style="font-size:14.5px">${esc(plain(q.c).slice(0, 180))}…</div><div class="tm"><span class="tag ok">Correcta: ${q.o[q.r]}</span></div></div></div>`).join('')}</div>` : '<p class="muted" style="margin-top:14px">¡Sin errores en esta tanda!</p>'}</div>`;
+      host.innerHTML = `<div class="card pad"><div class="res-h">${ring(ok / items.length, pct + '%', 84)}<div><div class="faint" style="font-weight:650">Resultado</div><div class="big" style="font-size:36px">${ok} de ${items.length}</div><div class="muted">correctas · equivale a ${(ok * 20 / items.length).toFixed(1)} en escala vigesimal</div></div><span class="spacer"></span><div class="row">${fails.length ? '<button class="btn" data-rep>Repetir las falladas (' + fails.length + ')</button>' : ''}<button class="btn" data-again>Repetir todo</button>${opts.onEnd ? opts.onEnd() : ''}${opts.cont ? `<button class="btn primary" data-cont>${esc(opts.contLabel || 'Continuar')} ${ic('right', 'sm')}</button>` : ''}</div></div>
+        ${fails.length ? `<h3 style="margin:18px 0 8px;color:var(--navy)">Para tu cuaderno de errores</h3><div class="tl">${fails.map(q => `<div class="ti" style="grid-template-columns:minmax(0,1fr)"><div><div class="tk" style="margin:0 0 4px">${esc(temaLabel(q))}</div><div style="font-size:14.5px">${esc(plain(q.c).slice(0, 180))}…</div><div class="tm"><span class="tag ok" style="white-space:normal">Correcta: ${q.o[q.r]}</span></div></div></div>`).join('')}</div>` : '<p class="muted" style="margin-top:14px">¡Sin errores en esta tanda!</p>'}</div>`;
       const r = $('[data-rep]', host); if (r) r.onclick = () => runQuiz(host, shuffle(fails), opts);
       $('[data-again]', host).onclick = () => runQuiz(host, shuffle(items), opts);
+      const c = $('[data-cont]', host); if (c) c.onclick = () => opts.cont();
     }
     host.onclick = ev => {
+      if (fin) return;
+      const s = ev.target.closest('[data-stk]'); if (s) { tachar(+s.dataset.stk); return; }
       const o = ev.target.closest('.opt'); if (o && !answered) { answer(+o.dataset.k); return; }
       if (ev.target.closest('[data-next]')) { nextQ(); return; }
       const f = ev.target.closest('[data-fav]');
       if (f) { const q = items[i], on = toggleFav(S.fav.q, q.key); touch('misc'); f.textContent = on ? '★ Guardada' : '☆ Guardar'; }
     };
     show();
+    return stop;
   }
 
   // ---------- FLASHCARDS ----------
@@ -613,7 +694,7 @@
     return s;
   }
   const ivLabel = d => d === 0 ? 'hoy' : d === 1 ? '1 día' : d < 31 ? d + ' días' : Math.round(d / 30) + ' meses';
-  function runCards(host, cards, nombre, libre) {
+  function runCards(host, cards, nombre, libre, opts = {}) {
     const t = today();
     let queue;
     if (libre) queue = shuffle(cards);
@@ -622,47 +703,82 @@
       const nuevas = cards.filter(c => !S.fc[c.key]).slice(0, cupoNuevas());
       queue = due.concat(nuevas);
     }
-    if (!cards.length) { host.innerHTML = '<div class="card empty">Aún no hay flashcards aquí.</div>'; return; }
+    if (!cards.length) { host.innerHTML = '<div class="card empty">Aún no hay flashcards aquí.</div>'; return null; }
     if (!queue.length) {
+      if (opts.onDone) { setTimeout(opts.onDone, 0); return null; }
       const d = deck(cards), prox = cards.map(c => S.fc[c.key] && S.fc[c.key].due).filter(Boolean).sort()[0];
       host.innerHTML = `<div class="card empty"><div style="font-size:18px;font-weight:700;color:var(--navy);margin-bottom:6px">Nada pendiente por ahora ✓</div><div>${d.nueva ? 'Ya usaste el cupo de ' + S.set.nuevas + ' tarjetas nuevas de hoy (puedes subirlo en Ajustes). ' : ''}${prox ? 'Próxima tarjeta: ' + fmtC(prox) + '.' : ''}</div><div class="row" style="justify-content:center;margin-top:14px"><button class="btn" data-libre>Repasar todo el mazo igualmente</button></div></div>`;
-      $('[data-libre]', host).onclick = () => runCards(host, cards, nombre, true);
-      return;
+      $('[data-libre]', host).onclick = () => runCards(host, cards, nombre, true, opts);
+      return null;
     }
-    let done = 0, flipped = false;
+    let done = 0, flipped = false, fin = false;
     const total = queue.length, tok = claimKeys(host);
     SESION.add(tok); onLeave(() => SESION.delete(tok));
     const key = ev => {
-      if (KEYS !== tok || /INPUT|TEXTAREA/.test(ev.target.tagName)) return;
+      if (fin || KEYS !== tok || /INPUT|TEXTAREA/.test(ev.target.tagName) || $('.modal')) return;
       if (!flipped && (ev.key === ' ' || ev.key === 'Enter')) { ev.preventDefault(); flip(); }
       else if (flipped && /^[1-4]$/.test(ev.key)) { ev.preventDefault(); rate(+ev.key); }
+      else if (flipped && ev.key === 'ArrowLeft') { ev.preventDefault(); rate(1); }
+      else if (flipped && ev.key === 'ArrowRight') { ev.preventDefault(); rate(3); }
     };
     document.addEventListener('keydown', key); onLeave(() => document.removeEventListener('keydown', key));
+    const stop = () => { fin = true; SESION.delete(tok); document.removeEventListener('keydown', key); };
+    if (opts.setStop) opts.setStop(stop);
     function show() {
       const c = queue[0]; flipped = false;
-      const isNew = !S.fc[c.key];
-      host.innerHTML = `<div class="row" style="margin-bottom:8px;font-size:13px" ><span class="muted">${esc(nombre)} · ${done} hechas · quedan ${queue.length}</span><span class="spacer"></span>${isNew ? '<span class="tag acc">Nueva</span>' : '<span class="tag">Repaso</span>'}</div>
-        <div class="bar" style="margin-bottom:12px"><i style="width:${(done * 100 / (done + queue.length)).toFixed(0)}%"></i></div>
-        <div class="card fcard"><div class="faint" style="font-size:12.5px">${esc(ESP[c.id].nombre)} · tema ${c.n}</div><div class="front">${c.f}</div><div class="back" hidden>${c.b}</div></div>
-        <div id="fcAct" style="margin-top:12px"><button class="btn primary" style="width:100%;min-height:50px" data-flip>Mostrar respuesta</button></div>`;
+      const isNew = !S.fc[c.key], meta = `${esc(ESP[c.id].nombre)} · tema ${c.n}`;
+      host.innerHTML = `<div class="fcbar"><span class="muted">${esc(nombre)}</span><div class="bar"><i style="width:${(done * 100 / (done + queue.length)).toFixed(0)}%"></i></div><b style="color:var(--navy);font-variant-numeric:tabular-nums">${done}/${done + queue.length}</b>${isNew ? '<span class="tag acc">Nueva</span>' : '<span class="tag">Repaso</span>'}</div>
+        <div class="fc3" tabindex="0" role="button" aria-label="Tarjeta: toca para ver la respuesta"><span class="sw l">Otra vez</span><span class="sw r">Bien</span><div class="fc-in"><div class="face front"><div class="fm">${meta}</div><div class="ftx">${c.f}</div><div class="fh">Toca la tarjeta para ver la respuesta</div></div><div class="face back" aria-hidden="true"><div class="fm">${meta} · respuesta</div><div class="bq">${c.f}</div><div class="btx">${c.b}</div></div></div></div>
+        <div id="fcAct" style="margin-top:12px"><button class="btn primary flipb" data-flip>Mostrar respuesta</button></div><div class="fkeys kb">Espacio: girar · 1 a 4: calificar · ← otra vez · → bien</div>`;
+      bindSwipe();
     }
     function flip() {
-      if (flipped) return; flipped = true;
-      const c = queue[0]; $('.back', host).hidden = false;
-      $('#fcAct', host).innerHTML = `<div class="grades">${[[1, 'Otra vez'], [2, 'Difícil'], [3, 'Bien'], [4, 'Fácil']].map(([g, l]) => `<button class="g${g}" data-g="${g}">${l}<small>${g === 1 ? 'vuelve hoy' : ivLabel(nextState(c, g).iv)}</small></button>`).join('')}</div>`;
+      if (flipped || fin) return; flipped = true;
+      const c = queue[0], card = $('.fc3', host);
+      card.classList.add('flip'); $('.face.back', host).removeAttribute('aria-hidden'); $('.face.front', host).setAttribute('aria-hidden', 'true');
+      card.setAttribute('aria-label', 'Respuesta de la tarjeta');
+      $('#fcAct', host).innerHTML = `<div class="grades">${[[1, 'Otra vez'], [2, 'Difícil'], [3, 'Bien'], [4, 'Fácil']].map(([g, l]) => `<button class="g${g}" data-g="${g}">${l}<small>${g === 1 ? 'vuelve hoy' : ivLabel(nextState(c, g).iv)}</small></button>`).join('')}</div><div class="fkeys tc">También puedes deslizar la tarjeta: ← otra vez · → bien</div>`;
     }
     function rate(g) {
+      if (!flipped || fin) return; flipped = false;
       const c = queue.shift(), isNew = !S.fc[c.key];
       S.fc[c.key] = nextState(c, g);
       const L = logDay(); L.f = (L.f || 0) + 1; if (isNew) L.nf = (L.nf || 0) + 1;
       touch('fc', 'misc');
       if (g === 1) queue.splice(Math.min(queue.length, 3), 0, c); else done++;
       if (queue.length) show();
-      else { SESION.delete(tok); host.innerHTML = `<div class="card empty"><div style="font-size:20px;font-weight:750;color:var(--navy)">¡Sesión terminada!</div><div style="margin-top:6px">${done} tarjetas repasadas de ${total}. Vuelve cuando el repaso de hoy te avise.</div><div class="row" style="justify-content:center;margin-top:14px"><a class="btn primary" href="#repaso">Repaso de hoy</a></div></div>`; }
+      else {
+        stop();
+        if (opts.onDone) { toast(done + ' tarjetas repasadas'); opts.onDone(); }
+        else host.innerHTML = `<div class="card done-c">${ic('check', 'lg')}<h2 style="margin:12px 0 4px">¡Tarjetas terminadas!</h2><div class="muted">${done} tarjetas repasadas de ${total}. Vuelve cuando el repaso de hoy te avise.</div><div class="row" style="justify-content:center;margin-top:14px"><a class="btn primary" href="#repaso">Repaso de hoy</a></div></div>`;
+      }
       updateBadges();
     }
-    host.onclick = ev => { if (ev.target.closest('[data-flip]') || (!flipped && ev.target.closest('.fcard'))) flip(); const g = ev.target.closest('[data-g]'); if (g) rate(+g.dataset.g); };
+    // En el celular: deslizar la tarjeta ya girada (izquierda = otra vez, derecha = bien)
+    function bindSwipe() {
+      const el = $('.fc3', host); if (!el) return;
+      let x0 = null, y0 = 0, dx = 0, moved = false, pid = null;
+      const lbl = (l, r) => { $('.sw.l', el).style.opacity = l; $('.sw.r', el).style.opacity = r; };
+      el.addEventListener('pointerdown', e => { if (!flipped || (e.pointerType === 'mouse' && e.button !== 0)) return; x0 = e.clientX; y0 = e.clientY; dx = 0; moved = false; pid = e.pointerId; });
+      el.addEventListener('pointermove', e => {
+        if (x0 === null || e.pointerId !== pid || !flipped) return;
+        dx = e.clientX - x0; const dy = e.clientY - y0;
+        if (!moved && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) { moved = true; el.classList.add('drag'); try { el.setPointerCapture(pid); } catch (er) { } }
+        if (moved) { el.style.transform = `translateX(${dx}px) rotate(${(dx / 24).toFixed(1)}deg)`; lbl(Math.min(1, Math.max(0, -dx / 90)), Math.min(1, Math.max(0, dx / 90))); }
+      });
+      const end = () => {
+        if (x0 === null) return; x0 = null;
+        if (!moved) return;
+        el.classList.remove('drag'); el.classList.add('back-anim');
+        if (Math.abs(dx) >= 90) { const dir = dx < 0 ? -1 : 1; el.style.transform = `translateX(${dir * 130}%) rotate(${dir * 14}deg)`; setTimeout(() => rate(dir < 0 ? 1 : 3), 190); }
+        else { el.style.transform = ''; lbl(0, 0); }
+      };
+      el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+      el.addEventListener('click', e => { if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; } }, true);
+    }
+    host.onclick = ev => { if (ev.target.closest('[data-flip]') || (!flipped && ev.target.closest('.fc3'))) flip(); const g = ev.target.closest('[data-g]'); if (g) rate(+g.dataset.g); };
     show();
+    return stop;
   }
 
   // ---------- REPASO DE HOY ----------
@@ -696,25 +812,34 @@
     const listos = CAT.esp.filter(e => CONT[e.id]), total = allQ().length;
     const sims = S.sims.slice().sort((a, b) => a.d < b.d ? -1 : 1);
     const notas = sims.map(s => s.nota), best = notas.length ? Math.max(...notas) : null;
-    $('#view').innerHTML = `<h1 style="margin:0 0 4px">Simulacro</h1><p class="muted" style="margin:0 0 16px">Modo examen: sin ver respuestas hasta el final y con reloj (72 segundos por pregunta, el ritmo de 100 preguntas en 2 horas). El banco tiene ${total} casos de ${listos.length} especialidades${ALL_READY ? '' : ' <b>(cargando el resto del banco…)</b>'}; elige abajo cuáles incluir.</p>
-      <div class="grid g2">
-        <div class="card pad"><div style="font-weight:700;font-size:17px;margin-bottom:10px">Nuevo simulacro en la app</div>
-          <div class="field" style="margin-bottom:10px">Especialidades<div id="simEsp">${listos.map(e => `<label class="chk"><input type="checkbox" value="${e.id}" checked> ${esc(e.nombre)} (${allQ([e.id]).length})</label>`).join('')}</div></div>
+    $('#view').innerHTML = `<h1 style="margin:0 0 4px">Simulacro</h1><p class="muted" style="margin:0 0 16px">Practica como el día del examen: reloj de 72 segundos por pregunta (100 preguntas en 2 horas), mapa para saltar entre preguntas, marcar las dudosas y tachar alternativas. El banco tiene ${total} casos de ${listos.length} especialidades${ALL_READY ? '' : ' <b>(cargando el resto del banco…)</b>'}.</p>
+      <div class="grid g2" style="align-items:start">
+        <div class="card pad"><div style="font-weight:700;font-size:17px;margin-bottom:12px">Nuevo simulacro</div>
+          <div class="field" style="margin-bottom:12px">Modo<div class="mode" id="simM"><button class="on" data-m="examen">${ic('timer')}<span><b>Examen con reloj</b><small>Sin respuestas hasta el final, como el día del examen. Se guarda en tu evolución.</small></span></button><button data-m="tutor">${ic('book')}<span><b>Tutor</b><small>Sin reloj: ves la respuesta y la explicación al instante.</small></span></button></div></div>
           <div class="field" style="margin-bottom:12px">Número de preguntas<div class="seg2" id="simN">${[10, 20, 50, 100].map(n => `<button data-n="${n}" class="${n === 20 ? 'on' : ''}">${n}</button>`).join('')}</div></div>
-          <label class="chk" style="margin-bottom:10px"><input type="checkbox" id="simNew"> Priorizar preguntas que aún no respondí</label>
-          <button class="btn primary" id="simGo" style="width:100%">Empezar simulacro</button></div>
-        <div class="card pad"><div style="font-weight:700;font-size:17px;margin-bottom:4px">Registrar simulacro externo</div><div class="muted" style="font-size:13.5px;margin-bottom:10px">Exámenes EsSalud o ENAM en papel, simulacros de academia o tu diagnóstico.</div>
+          <div class="field" style="margin-bottom:8px"><div class="row">Especialidades <span class="tag acc" id="simCnt"></span><span class="spacer"></span><button class="lnkb" data-all="1">Todas</button><button class="lnkb" data-all="0">Ninguna</button></div></div>
+          <div id="simEsp">${CAT.areas.map(a => { const es = listos.filter(e => e.area === a.id); return es.length ? `<div class="chipg"><div class="chiph"><span class="dot" style="background:var(--a-${a.id})"></span>${esc(a.n)}<button data-area="${a.id}">todas / ninguna</button></div><div class="chips">${es.map(e => `<label class="chip on"><input type="checkbox" value="${e.id}" data-ar="${a.id}" checked>${ic('check')}${esc(e.nombre)} <span class="faint">${allQ([e.id]).length}</span></label>`).join('')}</div></div>` : ''; }).join('')}</div>
+          <label class="chk" style="margin:6px 0 10px"><input type="checkbox" id="simNew"> Priorizar preguntas que aún no respondí</label>
+          <button class="btn primary" id="simGo" style="width:100%;min-height:50px;font-size:15.5px">${ic('play', 'sm')} Empezar</button></div>
+        <div class="card pad"><div style="font-weight:700;font-size:17px;margin-bottom:4px">Registrar simulacro externo</div><div class="muted" style="font-size:13.5px;margin-bottom:10px">Exámenes EsSalud o ENAM (Examen Nacional de Medicina) en papel, simulacros de academia o tu diagnóstico.</div>
           <div class="grid g2" style="gap:10px"><label class="field">Fecha<input type="date" id="exD" value="${today()}"></label><label class="field">Fuente<input id="exF" placeholder="Ej. EsSalud 2019"></label><label class="field">Preguntas<input type="number" id="exN" value="100" min="1" inputmode="numeric"></label><label class="field">Correctas<input type="number" id="exOk" min="0" inputmode="numeric"></label></div>
           <button class="btn" id="exGo" style="width:100%;margin-top:12px">Guardar resultado</button></div></div>
       <h2 class="sec">Mi evolución</h2><div class="card pad">${sims.length ? `<div class="row" style="gap:24px;margin-bottom:6px"><div><div class="faint" style="font-size:12.5px;font-weight:650">Último</div><div class="big" style="font-size:32px">${sims[sims.length - 1].nota.toFixed(1)}</div></div><div><div class="faint" style="font-size:12.5px;font-weight:650">Mejor</div><div class="big" style="font-size:32px">${best.toFixed(1)}</div></div><div><div class="faint" style="font-size:12.5px;font-weight:650">Promedio</div><div class="big" style="font-size:32px">${(notas.reduce((a, b) => a + b, 0) / notas.length).toFixed(1)}</div></div><div class="muted" style="font-size:13px">Nota mínima para adjudicar: 13 · tu meta: ${S.set.meta}</div></div><div class="fig" id="simFig"></div>` : '<div class="empty">Aún no registras simulacros. Empieza por tu diagnóstico.</div>'}</div>
       ${sims.length ? `<h2 class="sec">Historial</h2><div class="card pad" id="simHist" style="overflow-x:auto"><table class="dt"><thead><tr><th>Fecha</th><th>Fuente</th><th class="r">Correctas</th><th class="r">Nota</th><th></th></tr></thead><tbody>${sims.slice().reverse().map(s => `<tr><td>${fmtD(s.d)}</td><td>${esc(s.fuente || 'Simulacro en la app')}</td><td class="r">${s.ok}/${s.n}</td><td class="r"><b style="color:${s.nota >= S.set.meta ? 'var(--ok)' : s.nota >= 13 ? 'var(--gold)' : 'var(--bad)'}">${s.nota.toFixed(1)}</b></td><td class="r"><button class="btn sm ghost" data-del="${esc(s.id)}" aria-label="Borrar">✕</button></td></tr>`).join('')}</tbody></table></div>` : ''}`;
-    let N = 20;
+    let N = 20, M = 'examen';
+    $('#simM').onclick = e => { const b = e.target.closest('[data-m]'); if (!b) return; M = b.dataset.m; $$('#simM button').forEach(x => x.classList.toggle('on', x === b)); };
     $('#simN').onclick = e => { const b = e.target.closest('[data-n]'); if (!b) return; N = +b.dataset.n; $$('#simN button').forEach(x => x.classList.toggle('on', x === b)); };
+    const cnt = () => { const all = $$('#simEsp input'), on = all.filter(x => x.checked); $('#simCnt').textContent = on.length + ' de ' + all.length; all.forEach(x => x.closest('.chip').classList.toggle('on', x.checked)); };
+    $('#simEsp').onchange = cnt;
+    $('#simEsp').onclick = e => { const b = e.target.closest('[data-area]'); if (!b) return; const ins = $$(`#simEsp input[data-ar="${b.dataset.area}"]`), all = ins.every(x => x.checked); ins.forEach(x => { x.checked = !all; }); cnt(); };
+    $$('[data-all]').forEach(b => { b.onclick = () => { $$('#simEsp input').forEach(x => { x.checked = b.dataset.all === '1'; }); cnt(); }; });
+    cnt();
     $('#simGo').onclick = () => {
       const ids = $$('#simEsp input:checked').map(x => x.value); if (!ids.length) { toast('Elige al menos una especialidad'); return; }
       let pool = shuffle(allQ(ids));
       if ($('#simNew').checked) pool = pool.filter(q => !S.q[q.key]).concat(pool.filter(q => S.q[q.key]));
-      runExam(pool.slice(0, Math.min(N, pool.length)), ids);
+      const items = pool.slice(0, Math.min(N, pool.length));
+      if (M === 'tutor') runTutor(items); else runExam(items, ids);
     };
     $('#exGo').onclick = () => {
       const d = $('#exD').value, n = +$('#exN').value, ok = +$('#exOk').value;
@@ -730,6 +855,12 @@
       S.sims.splice(i, 1); S.simsX[id] = Date.now(); touch('sims'); route(true);
     };
     const fig = $('#simFig'); if (fig) drawSims(fig, sims);
+  }
+  function runTutor(items) {
+    crumb('<a href="#simulacro">Simulacro</a> › <b>Modo tutor</b>'); actions('');
+    $('#view').innerHTML = `<div class="row" style="margin-bottom:12px"><h1 style="margin:0;font-size:26px">Modo tutor</h1><span class="tag acc">${items.length} preguntas</span><span class="spacer"></span><a class="btn sm" href="#simulacro">Salir</a></div><div id="tut"></div>`;
+    runQuiz($('#tut'), items, { onEnd: () => '<a class="btn primary" href="#simulacro">Nuevo simulacro</a>' });
+    window.scrollTo(0, 0);
   }
   function drawSims(fig, sims) {
     const svgNS = 'http://www.w3.org/2000/svg';
@@ -749,59 +880,121 @@
     draw();
     if (window.ResizeObserver) { const ro = new ResizeObserver(draw); ro.observe(fig); onLeave(() => ro.disconnect()); }
   }
+  // Simulacro con reloj: mapa de preguntas, marcar dudosas, tachar alternativas y revisión antes de terminar
   function runExam(items, ids) {
-    const n = items.length, perms = items.map(() => shuffle([0, 1, 2, 3, 4])), ans = Array(n).fill(null), flag = Array(n).fill(false);
-    let cur = 0, ended = false;
+    const n = items.length, perms = items.map(() => shuffle([0, 1, 2, 3, 4])), ans = Array(n).fill(null), flag = Array(n).fill(false), tach = items.map(() => new Set());
+    let cur = 0, ended = false, filtro = 'todas';
     const t0 = Date.now(), dur = n * 72, tok = claimKeys(null);
     const EX = EXAMEN = { ended: false };
     SESION.add(tok); onLeave(() => { SESION.delete(tok); if (EXAMEN === EX) EXAMEN = null; });
+    document.body.classList.add('exam-mode'); onLeave(() => document.body.classList.remove('exam-mode', 'map-open'));
     const bu = e => { if (!ended) { e.preventDefault(); e.returnValue = ''; } };
     window.addEventListener('beforeunload', bu); onLeave(() => window.removeEventListener('beforeunload', bu));
     crumb('<b>Simulacro en curso</b>'); actions('');
     const v = $('#view');
-    v.innerHTML = `<div class="exam-top"><span class="clock" id="clk"></span><span class="muted" id="ansN"></span><span class="spacer"></span><button class="btn sm" id="flagB">⚑ Marcar</button><button class="btn sm primary" id="finB">Terminar</button></div><div id="exQ"></div><div class="row" style="margin-top:12px"><button class="btn" id="prevB">‹ Anterior</button><span class="spacer"></span><button class="btn" id="nextB">Siguiente ›</button></div><div class="qgrid" id="grid"></div>`;
+    v.innerHTML = `<div class="exam-top"><span class="qn" id="qn"></span><span class="spacer"></span><span class="clock" id="clk"></span><button class="btn sm" id="flagB" aria-label="Marcar esta pregunta">${ic('flag', 'sm')} <span>Marcar</span></button><button class="btn sm primary" id="finB">Terminar</button><div class="tbar"><i id="tbar"></i></div></div>
+      <div class="exam"><div><div id="exQ"></div><div class="row exam-nav"><button class="btn" id="prevB">${ic('left', 'sm')} Anterior</button><span class="spacer"></span><button class="btn primary" id="nextB">Siguiente ${ic('right', 'sm')}</button></div></div>
+      <aside class="card pad exam-side" id="exSide" aria-label="Mapa del examen"><div class="row"><h3>Mapa del examen</h3><span class="spacer"></span><button class="iconbtn only-m" id="mapX" aria-label="Cerrar mapa">${ic('x')}</button></div><div class="muted" style="font-size:13px;margin-top:4px" id="ansN"></div><div class="legend"><span><i class="a"></i>Respondida</span><span><i></i>Sin responder</span><span><i class="f"></i>Marcada</span></div><div class="seg2" id="flt"><button data-f="todas" class="on">Todas</button><button data-f="sin">Pendientes</button><button data-f="marc">Marcadas</button></div><div class="qgrid" id="grid"></div></aside></div>
+      <div class="exam-foot"><button class="btn" id="prevF">${ic('left', 'sm')} Anterior</button><button class="btn" id="mapF" aria-label="Mapa del examen">${ic('grid')}</button><button class="btn primary" id="nextF">Siguiente ${ic('right', 'sm')}</button></div><div class="mscrim" id="mScrim"></div>`;
     const tick = () => {
       const left = Math.max(0, dur - Math.floor((Date.now() - t0) / 1000));
       const c = $('#clk'); if (!c) return;
-      c.textContent = Math.floor(left / 60) + ':' + pad(left % 60); c.classList.toggle('low', left < 300);
+      const h = Math.floor(left / 3600), m = Math.floor(left / 60) % 60;
+      c.innerHTML = ic('clock', 'sm') + (h ? h + ':' + pad(m) : m) + ':' + pad(left % 60); c.classList.toggle('low', left < 300);
+      const b = $('#tbar'); if (b) { b.style.width = (left * 100 / dur).toFixed(2) + '%'; b.classList.toggle('low', left < 300); }
       if (left === 0 && !ended) finish(true);
     };
     const iv = setInterval(tick, 1000); onLeave(() => clearInterval(iv));
+    const paintGrid = () => {
+      $('#grid').innerHTML = items.map((_, i) => { const hide = (filtro === 'sin' && ans[i] !== null) || (filtro === 'marc' && !flag[i]); return `<button data-i="${i}" class="${ans[i] !== null ? 'a' : ''}${flag[i] ? ' f' : ''}${i === cur ? ' c' : ''}${hide ? ' hide' : ''}" aria-label="Pregunta ${i + 1}${ans[i] !== null ? ', respondida' : ''}${flag[i] ? ', marcada' : ''}">${i + 1}</button>`; }).join('');
+      $('#ansN').textContent = ans.filter(x => x !== null).length + ' de ' + n + ' respondidas · ' + flag.filter(Boolean).length + ' marcadas';
+    };
     const paint = () => {
       const q = items[cur], p = perms[cur];
-      $('#exQ').innerHTML = `<div class="card pad"><div class="qhead"><b style="color:var(--navy)">Pregunta ${cur + 1} de ${n}</b>${flag[cur] ? '<span class="tag media">⚑ Marcada</span>' : ''}</div><div class="qcase">${q.c}</div><div class="opts">${p.map((o, k) => `<button class="opt${ans[cur] === k ? ' sel' : ''}" data-k="${k}"><span class="L">${L5[k]}</span><span>${q.o[o]}</span></button>`).join('')}</div></div>`;
-      $('#grid').innerHTML = items.map((_, i) => `<button data-i="${i}" class="${ans[i] !== null ? 'a' : ''}${flag[i] ? ' f' : ''}${i === cur ? ' c' : ''}">${i + 1}</button>`).join('');
-      $('#ansN').textContent = ans.filter(x => x !== null).length + ' de ' + n + ' respondidas';
-      $('#flagB').textContent = flag[cur] ? '⚑ Desmarcar' : '⚑ Marcar';
-      $('#prevB').disabled = cur === 0; $('#nextB').disabled = cur === n - 1;
+      $('#exQ').innerHTML = `<div class="card pad"><div class="qcase">${q.c}</div>${cur === 0 ? `<div class="tip">${ic('strike', 'sm')}<span>Toca este ícono para tachar una alternativa que descartas<span class="kb"> · teclas A–E para responder, ← → para moverte, M para marcar</span>.</span></div>` : ''}<div class="opts">${p.map((o, k) => optW(k, q.o[o], ans[cur] === k ? ' sel' : '')).join('')}</div></div>`;
+      tach[cur].forEach(k => { const w = $(`.optw[data-w="${k}"]`, v); if (w) w.classList.add('x'); });
+      $('#qn').textContent = 'Pregunta ' + (cur + 1) + ' de ' + n;
+      $('#flagB').classList.toggle('flagon', flag[cur]); $('#flagB span').textContent = flag[cur] ? 'Marcada' : 'Marcar';
+      ['#prevB', '#prevF'].forEach(s => { $(s).disabled = cur === 0; });
+      ['#nextB', '#nextF'].forEach(s => { $(s).disabled = cur === n - 1; });
+      paintGrid();
     };
+    const goTo = i => { cur = Math.max(0, Math.min(n - 1, i)); document.body.classList.remove('map-open'); paint(); window.scrollTo(0, 0); };
+    const elegir = k => { ans[cur] = k; tach[cur].delete(k); paint(); };
+    const tachar = k => { if (tach[cur].has(k)) tach[cur].delete(k); else { tach[cur].add(k); if (ans[cur] === k) ans[cur] = null; } paint(); };
     const exClick = v.onclick = e => {
       if (ended) return;
-      const o = e.target.closest('.opt'); if (o) { ans[cur] = +o.dataset.k; paint(); return; }
-      const g = e.target.closest('[data-i]'); if (g) { cur = +g.dataset.i; paint(); return; }
-      if (e.target.closest('#prevB') && cur > 0) { cur--; paint(); }
-      else if (e.target.closest('#nextB') && cur < n - 1) { cur++; paint(); }
+      const s = e.target.closest('[data-stk]'); if (s) { tachar(+s.dataset.stk); return; }
+      const o = e.target.closest('.opt'); if (o) { elegir(+o.dataset.k); return; }
+      const g = e.target.closest('[data-i]'); if (g) { goTo(+g.dataset.i); return; }
+      const f = e.target.closest('[data-f]'); if (f) { filtro = f.dataset.f; $$('#flt button').forEach(x => x.classList.toggle('on', x === f)); paintGrid(); return; }
+      if (e.target.closest('#prevB,#prevF')) goTo(cur - 1);
+      else if (e.target.closest('#nextB,#nextF')) goTo(cur + 1);
       else if (e.target.closest('#flagB')) { flag[cur] = !flag[cur]; paint(); }
-      else if (e.target.closest('#finB')) { const sin = ans.filter(x => x === null).length; ask(sin ? `Tienes ${sin} preguntas sin responder. ¿Terminar de todos modos?` : '¿Terminar y corregir el simulacro?', 'Terminar').then(y => { if (y && !ended) finish(false); }); }
+      else if (e.target.closest('#mapF')) document.body.classList.add('map-open');
+      else if (e.target.closest('#mapX,#mScrim')) document.body.classList.remove('map-open');
+      else if (e.target.closest('#finB')) revisar();
     };
     onLeave(() => { if (v.onclick === exClick) v.onclick = null; });
-    const key = ev => { if (ended || KEYS !== tok || /INPUT|TEXTAREA/.test(ev.target.tagName) || $('.modal')) return; let idx = L5.indexOf(ev.key.toUpperCase()); if (idx < 0 && /^[1-5]$/.test(ev.key)) idx = +ev.key - 1; if (idx >= 0) { ans[cur] = idx; paint(); } else if (ev.key === 'ArrowRight' && cur < n - 1) { cur++; paint(); } else if (ev.key === 'ArrowLeft' && cur > 0) { cur--; paint(); } };
+    const key = ev => {
+      if (ended || KEYS !== tok || /INPUT|TEXTAREA/.test(ev.target.tagName) || $('.modal')) return;
+      let idx = L5.indexOf(ev.key.toUpperCase()); if (idx < 0 && /^[1-5]$/.test(ev.key)) idx = +ev.key - 1;
+      if (idx >= 0) { ev.preventDefault(); if (ev.shiftKey) tachar(idx); else elegir(idx); }
+      else if (ev.key === 'ArrowRight' && cur < n - 1) goTo(cur + 1);
+      else if (ev.key === 'ArrowLeft' && cur > 0) goTo(cur - 1);
+      else if (ev.key.toLowerCase() === 'm') { flag[cur] = !flag[cur]; paint(); }
+    };
     document.addEventListener('keydown', key); onLeave(() => document.removeEventListener('keydown', key));
+    function revisar() {
+      if ($('.modal')) return;
+      document.body.classList.remove('map-open');
+      const nr = ans.filter(x => x !== null).length, sin = n - nr, nf = flag.filter(Boolean).length;
+      const m = document.createElement('div'); m.className = 'modal rev';
+      m.innerHTML = `<div class="card" role="dialog" aria-modal="true" aria-label="Revisión antes de terminar"><h2 style="margin:0 0 2px;font-size:21px">Antes de terminar</h2><div class="muted" style="font-size:14px">Toca un número para volver a esa pregunta.</div>
+        <div class="nums"><div><b>${nr}</b><span>respondidas</span></div><div><b style="color:${sin ? 'var(--bad)' : 'var(--ok)'}">${sin}</b><span>sin responder</span></div><div><b style="color:var(--gold)">${nf}</b><span>marcadas</span></div></div>
+        <div class="qgrid">${items.map((_, i) => `<button data-j="${i}" class="${ans[i] !== null ? 'a' : ''}${flag[i] ? ' f' : ''}" aria-label="Ir a la pregunta ${i + 1}">${i + 1}</button>`).join('')}</div>
+        <div class="acts"><button class="btn" data-a="0">Volver al examen</button><button class="btn primary" data-a="1">Terminar y corregir</button></div></div>`;
+      m.onclick = e => {
+        const j = e.target.closest('[data-j]'); if (j) { m.remove(); goTo(+j.dataset.j); return; }
+        const b = e.target.closest('[data-a]'); if (e.target === m || b) { m.remove(); if (b && b.dataset.a === '1' && !ended) finish(false); }
+      };
+      document.body.appendChild(m); $('[data-a="1"]', m).focus();
+    }
     function finish(timeout) {
       if (ended) return;
       ended = true; EX.ended = true; clearInterval(iv); SESION.delete(tok);
       window.removeEventListener('beforeunload', bu);
+      document.body.classList.remove('exam-mode', 'map-open');
       $$('.modal').forEach(m => m.remove());
-      let ok = 0; const byT = {};
-      items.forEach((q, i) => { const good = ans[i] !== null && perms[i][ans[i]] === q.r; if (good) ok++; if (ans[i] !== null) record(q, good); const k = q.id + '-' + q.n; byT[k] = byT[k] || { q, n: 0, ok: 0 }; byT[k].n++; if (good) byT[k].ok++; });
+      let ok = 0; const byT = {}, byE = {};
+      const res = items.map((q, i) => {
+        const good = ans[i] !== null && perms[i][ans[i]] === q.r; if (good) ok++; if (ans[i] !== null) record(q, good);
+        const k = q.id + '-' + q.n; byT[k] = byT[k] || { q, n: 0, ok: 0 }; byT[k].n++; if (good) byT[k].ok++;
+        byE[q.id] = byE[q.id] || { id: q.id, n: 0, ok: 0 }; byE[q.id].n++; if (good) byE[q.id].ok++;
+        return { q, i, st: ans[i] === null ? 'sin' : good ? 'ok' : 'mal', f: flag[i] };
+      });
       const nota = Math.round(ok * 200 / n) / 10, secs = Math.round((Date.now() - t0) / 1000);
       S.sims.push({ id: newId(), d: today(), n, ok, pct: Math.round(ok * 100 / n), nota, tipo: 'app', esp: ids, seg: secs, fuente: 'Simulacro en la app (' + n + ' preg.)' });
       touch('sims');
-      const temas = Object.values(byT).sort((a, b) => a.ok / a.n - b.ok / b.n);
-      v.onclick = null;
-      v.innerHTML = `<div class="card pad"><div class="row" style="align-items:flex-end;gap:24px"><div><div class="faint" style="font-weight:650">${timeout ? 'Se acabó el tiempo' : 'Resultado'}</div><div class="big" style="color:${nota >= S.set.meta ? 'var(--ok)' : nota >= 13 ? 'var(--gold)' : 'var(--bad)'}">${nota.toFixed(1)}</div><div class="muted">${ok} de ${n} correctas (${Math.round(ok * 100 / n)}%) · ${Math.floor(secs / 60)} min ${secs % 60} s</div></div><div class="muted" style="font-size:14px">${nota >= S.set.meta ? '¡Por encima de tu meta!' : nota >= 13 ? 'Aprobado: sigue subiendo hacia tu meta de ' + S.set.meta + '.' : 'Por debajo de 13: revisa los temas más débiles de abajo.'}</div><span class="spacer"></span><a class="btn" href="#simulacro">Nuevo simulacro</a></div></div>
+      const malas = res.filter(r => r.st === 'mal'), nSin = res.filter(r => r.st === 'sin').length, nf = flag.filter(Boolean).length;
+      const temas = Object.values(byT).sort((a, b) => a.ok / a.n - b.ok / b.n), esps = Object.values(byE).sort((a, b) => a.ok / a.n - b.ok / b.n);
+      const col = nota >= S.set.meta ? 'var(--ok)' : nota >= 13 ? 'var(--gold)' : 'var(--bad)';
+      v.onclick = null; crumb('<a href="#simulacro">Simulacro</a> › <b>Resultado</b>');
+      v.innerHTML = `<div class="card pad"><div class="res-h">${ring(ok / n, Math.round(ok * 100 / n) + '%', 96)}<div><div class="faint" style="font-weight:650">${timeout ? 'Se acabó el tiempo' : 'Resultado del simulacro'}</div><div class="big" style="color:${col}">${nota.toFixed(1)}<span class="faint" style="font-size:18px;font-weight:650"> / 20</span></div><div class="muted">${ok} de ${n} correctas · ${Math.floor(secs / 60)} min ${secs % 60} s (${Math.round(secs / n)} s por pregunta)</div><div class="muted" style="font-size:14px;margin-top:2px">${nota >= S.set.meta ? '¡Por encima de tu meta!' : nota >= 13 ? 'Aprobado: sigue subiendo hacia tu meta de ' + S.set.meta + '.' : 'Por debajo de 13: revisa los temas más débiles de abajo.'}</div></div><span class="spacer"></span><div class="row">${malas.length ? `<button class="btn" id="prMal">Practicar las ${malas.length} incorrectas</button>` : ''}<a class="btn primary" href="#simulacro">Nuevo simulacro</a></div></div>
+        <div class="chipsum"><span class="tag ok">✓ ${pl(ok, 'correcta')}</span><span class="tag alta">✗ ${pl(malas.length, 'incorrecta')}</span><span class="tag">${nSin} sin responder</span><span class="tag media">⚑ ${pl(nf, 'marcada')}</span></div></div>
+        <div id="exPract" style="margin-top:14px"></div>
+        ${esps.length > 1 ? `<h2 class="sec">Rendimiento por especialidad</h2><div class="card pad">${esps.map(x => hbar(`<a href="#esp-${x.id}">${esc(ESP[x.id].nombre)}</a>`, x.ok * 100 / x.n, x.ok + '/' + x.n)).join('')}</div>` : ''}
         <h2 class="sec">Rendimiento por tema</h2><div class="card pad">${temas.map(x => hbar(`<a href="#tema-${x.q.id}-${x.q.n}">${esc(ESP[x.q.id].temas[x.q.n - 1].t)}</a>`, x.ok * 100 / x.n, x.ok + '/' + x.n)).join('')}</div>
-        <h2 class="sec">Revisión de respuestas</h2>${items.map((q, i) => { const p = perms[i], ck = p.indexOf(q.r), good = ans[i] === ck; return `<details class="card pad" style="margin-bottom:8px"><summary style="cursor:pointer;display:flex;gap:10px;align-items:center"><span class="tag ${good ? 'ok' : 'alta'}">${good ? '✓' : ans[i] === null ? 'Sin responder' : '✗'}</span><b>${i + 1}.</b><span class="muted" style="font-size:14px">${esc(plain(q.c).slice(0, 110))}…</span></summary><div class="qcase" style="margin-top:12px">${q.c}</div><div class="opts">${p.map((o, k) => `<div class="opt ${k === ck ? 'ok' : k === ans[i] ? 'bad' : 'dim'}"><span class="L">${L5[k]}</span><span>${q.o[o]}</span></div>`).join('')}</div><div class="exp ${good ? 'ok' : 'bad'}"><b>Explicación</b>${q.e}</div></details>`; }).join('')}`;
+        <h2 class="sec">Revisión de respuestas</h2><div style="overflow-x:auto;margin-bottom:12px"><div class="seg2" id="rvF"><button data-r="todas" class="on">Todas (${n})</button><button data-r="mal">Incorrectas (${malas.length})</button><button data-r="marc">Marcadas (${nf})</button><button data-r="sin">Sin responder (${nSin})</button></div></div><div id="rvL"></div>`;
+      const rv = f => {
+        $('#rvL').innerHTML = res.filter(r => f === 'todas' || (f === 'marc' ? r.f : r.st === f)).map(r => {
+          const q = r.q, p = perms[r.i], ck = p.indexOf(q.r);
+          return `<details class="card pad" style="margin-bottom:8px"><summary style="cursor:pointer;display:flex;gap:10px;align-items:center"><span class="tag ${r.st === 'ok' ? 'ok' : r.st === 'mal' ? 'alta' : ''}">${r.st === 'ok' ? '✓' : r.st === 'mal' ? '✗' : 'Sin responder'}</span>${r.f ? '<span class="tag media">⚑</span>' : ''}<b>${r.i + 1}.</b><span class="muted" style="font-size:14px">${esc(plain(q.c).slice(0, 110))}…</span></summary><div class="qcase" style="margin-top:12px">${q.c}</div><div class="opts done">${p.map((o, k) => `<div class="opt ${k === ck ? 'ok' : k === ans[r.i] ? 'bad' : 'dim'}"><span class="L">${L5[k]}</span><span class="ot">${q.o[o]}</span>${OM(k, ck, ans[r.i])}</div>`).join('')}</div><div class="exp ${r.st === 'ok' ? 'ok' : 'bad'}"><b>Explicación</b>${q.e}</div></details>`;
+        }).join('') || '<div class="card empty">No hay preguntas en este filtro.</div>';
+      };
+      rv('todas');
+      $('#rvF').onclick = e => { const b = e.target.closest('[data-r]'); if (!b) return; $$('#rvF button').forEach(x => x.classList.toggle('on', x === b)); rv(b.dataset.r); };
+      const pm = $('#prMal'); if (pm) pm.onclick = () => { runQuiz($('#exPract'), shuffle(malas.map(r => r.q))); $('#exPract').scrollIntoView({ block: 'start', behavior: 'smooth' }); };
       updateBadges(); window.scrollTo(0, 0);
     }
     paint(); tick();
@@ -989,6 +1182,7 @@
     try { new MutationObserver(() => applyTheme()).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] }); } catch (e) { }
     $('#menuBtn').onclick = () => document.body.classList.toggle('side-open');
     $('#scrim').onclick = () => document.body.classList.remove('side-open');
+    $('#sideClose').onclick = () => document.body.classList.remove('side-open');
     $('#tree').addEventListener('click', e => { if (e.target.closest('a')) document.body.classList.remove('side-open'); });
     $('#sideSearch').addEventListener('keydown', e => { if (e.key === 'Enter') { lastQuery = e.target.value; e.target.value = ''; if (location.hash === '#buscar') route(); else location.hash = 'buscar'; } });
     window.addEventListener('hashchange', route);
